@@ -23,6 +23,8 @@
 #pragma once
 
 #include <QMainWindow>
+#include <QColor>
+#include <QIcon>
 #include <QList>
 #include "core/Backend.h"
 #include <QTranslator>
@@ -130,6 +132,14 @@ private:
     void initGeometry();
     void initWorkspace();
     void initAppearance();
+
+    // Theming helpers
+    void applyCurrentTheme();
+    void applyActionIcons();
+    QIcon symbolicIcon(const QString &name) const;
+    void applyControlButtonStyles();
+    void applyTabBackgrounds();
+    QColor tabBackgroundColor() const;
 
     // Dock factory helper: creates dock, sets widget, adds to parent, wires float/reparent.
     // Returns nullptr if parent is null (no active tab).

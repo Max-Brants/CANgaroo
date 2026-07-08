@@ -299,6 +299,12 @@ void SetupDialog::reloadCanDbs(const QModelIndex &index)
     SetupDialogTreeItem *item = static_cast<SetupDialogTreeItem*>(index.internalPointer());
     if (!item || !item->network) return;
 
+    MeasurementSetup &setup = _backend->getSetup();
+
+    // Drain consumers (including the GraphWindow decoder thread) before mutating the
+    // databases, so nothing reads the CanDb/LinDb objects while they are reloaded.
+    setup.beginDatabaseReload();
+
     QStringList errors;
     const bool canOk = item->network->reloadCanDbs(_backend, &errors);
     const bool canOpenOk = item->network->reloadCanOpenDbs(_backend, &errors);
@@ -308,6 +314,10 @@ void SetupDialog::reloadCanDbs(const QModelIndex &index)
             tr("Failed to reload one or more database files:\n\n%1").arg(errors.join("\n")));
     }
 
+    // Rebuild the message/frame caches and refresh consumers against the reloaded DBs.
+    setup.endDatabaseReload();
+
+    // Synchronize stale pointers in tree items
     SetupDialogTreeItem *root = (item->getType() == SetupDialogTreeItem::type_candb_root) ? item : item->getParentItem();
     if (root && root->getType() == SetupDialogTreeItem::type_candb_root) {
         for (int i=0; i < root->getChildCount(); ++i) {
