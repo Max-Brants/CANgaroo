@@ -26,10 +26,15 @@
 //   linusb-engine   a small master schedule on the real adapter: what the
 //                   (not open source) LIN engine reports
 //   linusb-driver   LindeApiInterface on the real adapter vs. the fake
+//   linusb-schedule slot times and table switches of LindeApiInterface as a
+//                   master on the real adapter, measured from its timestamps
 
 #include "linusb_compare.h"
 
+#include <algorithm>
 #include <chrono>
+#include <climits>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -536,6 +541,140 @@ int runDriver()
     return 0;
 }
 
+const char k_scheduleLdf[] = R"(LIN_description_file;
+LIN_protocol_version = "2.1";
+LIN_language_version = "2.1";
+LIN_speed = 19.2 kbps;
+Nodes {
+    Master: Gateway, 5 ms, 0 ms ;
+    Slaves: Seat ;
+}
+Signals {
+    Level: 8, 0x4B, Gateway, Seat;
+    Mode:  2, 1, Gateway, Seat;
+    Long:  8, 0, Gateway, Seat;
+}
+Frames {
+    Init: 0x21, Gateway, 2 { Level, 0; Mode, 8; }
+    A:    0x23, Gateway, 8 { Long, 0; }
+    B:    0x24, Gateway, 8 { Long, 0; }
+}
+Schedule_tables {
+    Slow { Init delay 300 ms; MasterReq delay 25 ms; A delay 200 ms; }
+    TabA { A delay 20 ms; }
+    TabB { B delay 20 ms; }
+}
+)";
+
+// Fails (1) if a slot is shorter or longer than in the LDF, also across switches
+int runSchedule()
+{
+    QTemporaryDir dir;
+    const QString ldf = dir.filePath("hw.ldf");
+    QFile f(ldf);
+    if (!f.open(QIODevice::WriteOnly))
+        return 1;
+    f.write(k_scheduleLdf);
+    f.close();
+    if (LindeSharedDevice::enumerateDevices() < 1)
+    {
+        std::fprintf(stderr, "no lin_usb device\n");
+        return 1;
+    }
+    auto shared = std::make_shared<LindeSharedDevice>();
+    LindeApiInterface intf(nullptr, shared, 0);
+    MeasurementInterface mi;
+    mi.setBusType(BusType::LIN);
+    mi.setLinBaudRate(19200);
+    mi.setLinNodeMode(LinNodeMode::Master);
+    mi.setLinLdfPath(ldf);
+    intf.applyConfig(mi);
+    intf.open();
+    if (!intf.isOpen())
+        return 1;
+
+    QList<BusMessage> msgs;
+    const auto run = [&](int ms) {
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < ms)
+            intf.readMessage(msgs, 5);
+    };
+    int bad = 0;
+    // Gap from each frame to the next, by the id of the frame that owns the slot
+    const auto check = [&](const char *name, const QMap<uint32_t, int> &slotMs) {
+        int events = 0, wrong = 0, gaps = 0, shortest = INT_MAX, longest = 0;
+        const BusMessage *prev = nullptr;
+        for (const BusMessage &m : std::as_const(msgs))
+        {
+            if (m.getFlags() || m.errorFlags() || !slotMs.contains(m.getId()))
+            {
+                events++;
+                continue;
+            }
+            if (prev)
+            {
+                // Timestamps are taken at the end of a frame: compare the starts
+                const int laterEnd = (m.getLength() - prev->getLength()) * 10 * 1000;
+                const int gap = static_cast<int>(m.getTimestamp_ms() - prev->getTimestamp_ms()
+                                                 - std::lround(laterEnd / 19200.0));
+                const int want = slotMs.value(prev->getId());
+                gaps++;
+                shortest = std::min(shortest, gap - want);
+                longest = std::max(longest, gap - want);
+                if (gap < want - 1 || gap > want + 3)
+                    wrong++;
+            }
+            prev = &m;
+        }
+        if (gaps == 0)
+            shortest = 0;
+        std::printf("%s: %d slots, %d off, deviation %+d..%+d ms, %d other/error events\n",
+                    name, gaps, wrong, shortest, longest, events);
+        bad += wrong + events + (gaps == 0);
+    };
+
+    run(4000);
+    for (const BusMessage &m : std::as_const(msgs))
+    {
+        if (m.getId() == 0x21)
+        {
+            std::printf("0x21 starts with %s (want 4b fd)\n", hex(m.getData(), m.getLength()).constData());
+            bad += hex(m.getData(), m.getLength()) != "4b fd";
+            break;
+        }
+    }
+    check("slow table 325/200 ms", {{0x21, 325}, {0x23, 200}});
+
+    // One switch at a time works with older firmware too (it restarts the master)
+    for (const auto &[table, id] : {std::pair{2, 0x24u}, std::pair{1, 0x23u}})
+    {
+        msgs.clear();
+        intf.setLinScheduleTable(static_cast<uint8_t>(table));
+        run(1000);
+        const auto n = std::count_if(msgs.cbegin(), msgs.cend(), [id](const BusMessage &m) { return m.getId() == id; });
+        std::printf("single switch to table %d: %lld of %lld frames are 0x%02X\n", table,
+                    static_cast<long long>(n), static_cast<long long>(msgs.size()), id);
+        bad += n < 25;
+    }
+    msgs.clear();
+    int switches = 0;
+    for (; switches < 300; ++switches)
+    {
+        intf.setLinScheduleTable(switches % 2 ? 1 : 2);
+        run(31 + switches % 23);  // drifts across the 20 ms slot
+    }
+    int changes = 0;
+    for (qsizetype i = 1; i < msgs.size(); ++i)
+        changes += msgs[i].getId() != msgs[i - 1].getId();
+    std::printf("%d switches requested, %d seen\n", switches, changes);
+    check("20 ms tables, switching", {{0x23, 20}, {0x24, 20}});
+
+    intf.close();
+    std::printf("%s\n", bad ? "FAILED" : "ok");
+    return bad ? 1 : 0;
+}
+
 } // namespace
 
 int runLinUsb(const QString &command)
@@ -546,5 +685,7 @@ int runLinUsb(const QString &command)
         return runEngine();
     if (command == "linusb-driver")
         return runDriver();
+    if (command == "linusb-schedule")
+        return runSchedule();
     return 2;
 }

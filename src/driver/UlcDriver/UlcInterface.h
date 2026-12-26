@@ -127,7 +127,7 @@ private:
     QList<QByteArray> masterTableCommands(const LinDb &ldb, int tableIndex,
                                           PublishedSlots &published) const;
     QList<QByteArray> slaveTableCommands(const LinDb &ldb, PublishedSlots &published) const;
-    QByteArray defaultPayload(uint8_t id, uint8_t len) const;
+    QByteArray defaultPayload(const LinDb &ldb, uint8_t id, uint8_t len) const;
     void drainTxQueue();
     // Marks the interface offline if the serial port failed or was unplugged.
     bool checkPortLost();

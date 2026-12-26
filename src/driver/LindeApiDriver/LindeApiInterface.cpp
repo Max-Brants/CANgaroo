@@ -255,14 +255,9 @@ void LindeApiInterface::open()
 
                     if (le.isMasterPublisher)
                     {
-                        // Fill default payload if available
-                        const auto &defaults = _settings.linFrameDefaults();
-                        if (auto it = defaults.find(le.frameId); it != defaults.end())
-                        {
-                            const QByteArray &payload = it.value();
-                            for (int i = 0; i < payload.size() && i < le.dlc; i++)
-                                se.data[i] = static_cast<uint8_t>(payload[i]);
-                        }
+                        const QByteArray payload = ldb.startPayload(le.frameId, _settings.linFrameDefaults());
+                        for (int i = 0; i < payload.size() && i < le.dlc && i < 8; i++)
+                            se.data[i] = static_cast<uint8_t>(payload[i]);
                     }
 
                     if (!_sharedDev->uploadScheduleEntry(_channel,
@@ -349,13 +344,9 @@ void LindeApiInterface::open()
 
                             if (publisherPass)
                             {
-                                const auto &defaults = _settings.linFrameDefaults();
-                                if (auto it = defaults.find(le.frameId); it != defaults.end())
-                                {
-                                    const QByteArray &payload = it.value();
-                                    for (int i = 0; i < payload.size() && i < le.dlc; i++)
-                                        se.data[i] = static_cast<uint8_t>(payload[i]);
-                                }
+                                const QByteArray payload = ldb.startPayload(le.frameId, _settings.linFrameDefaults());
+                                for (int i = 0; i < payload.size() && i < le.dlc && i < 8; i++)
+                                    se.data[i] = static_cast<uint8_t>(payload[i]);
                             }
 
                             if (!_sharedDev->uploadScheduleEntry(_channel, SLAVE_TABLE, slot, se))
@@ -559,9 +550,15 @@ void LindeApiInterface::setLinScheduleTable(uint8_t tableIndex)
                         .arg(tableIndex).arg(_activeTable));
         return;
     }
-    _sharedDev->scheduleStop(_channel);
+    // START on a running master switches at the start of the next slot (LIN 2.2A
+    // section 2.4.3). No STOP before it: that would cut the frame on the bus.
+    if (!_sharedDev->scheduleStart(_channel, tableIndex, count))
+    {
+        log_warning(QStringLiteral("LindeAPI: switching to schedule table %1 failed: %2")
+                        .arg(tableIndex).arg(QString::fromStdString(_sharedDev->getLastError())));
+        return;
+    }
     _activeTable = tableIndex;
-    _sharedDev->scheduleStart(_channel, tableIndex, count);
 }
 
 void LindeApiInterface::sendLinDiagRequest(uint8_t nad, const uint8_t *data, uint8_t len)

@@ -138,7 +138,7 @@ bool UlcInterface::loadLdf(LinDb &ldb) const
     return true;
 }
 
-QByteArray UlcInterface::defaultPayload(uint8_t id, uint8_t len) const
+QByteArray UlcInterface::defaultPayload(const LinDb &ldb, uint8_t id, uint8_t len) const
 {
     // Data sent from cangaroo during the session wins over the LDF defaults,
     // so switching the schedule table keeps it.
@@ -148,7 +148,7 @@ QByteArray UlcInterface::defaultPayload(uint8_t id, uint8_t len) const
         source = _sentPayloads.value(id);
     }
     if (source.isNull())
-        source = _settings.linFrameDefaults().value(id);
+        source = ldb.startPayload(id, _settings.linFrameDefaults());
 
     QByteArray payload(len, '\0');
     for (int i = 0; i < source.size() && i < len; ++i)
@@ -209,6 +209,7 @@ QList<QByteArray> UlcInterface::masterTableCommands(const LinDb &ldb, int tableI
     const bool waitFromFrameEnd = _fwVersionCode < ulc::k_fwSlotDelayFromFrameStart;
 
     QList<QByteArray> cmds;
+    int shortened = 0;
     for (int i = 0; i < slotList.size(); ++i)
     {
         const LinScheduleEntry &le = slotList[i].entry;
@@ -218,8 +219,10 @@ QList<QByteArray> UlcInterface::masterTableCommands(const LinDb &ldb, int tableI
         if (waitFromFrameEnd)
             waitMs -= std::min(waitMs, ulc::frameTimeMs(prev.entry.dlc, baud));
 
-        const QByteArray payload = defaultPayload(le.frameId, le.dlc);
-        // One byte on the wire; a merged delay beyond that is clamped.
+        const QByteArray payload = defaultPayload(ldb, le.frameId, le.dlc);
+        // One byte on the wire; a delay beyond that is clamped.
+        if (waitMs > 255u)
+            shortened++;
         const uint8_t delayMs = static_cast<uint8_t>(std::clamp(waitMs, 1u, 255u));
         const uint8_t timeoutMs = ulc::responseTimeoutMs(le.dlc, baud);
 
@@ -232,6 +235,12 @@ QList<QByteArray> UlcInterface::masterTableCommands(const LinDb &ldb, int tableI
         cmds.append(cmd);
         if (le.isMasterPublisher)
             published.insert(le.frameId, SlotTiming{.delayMs = delayMs, .timeoutMs = timeoutMs});
+    }
+
+    if (shortened > 0)
+    {
+        log_warning(tr("uLC: schedule table %1 has %2 delay(s) above the device's 255 ms, cycle is shorter than in the LDF")
+                        .arg(tableIndex).arg(shortened));
     }
     return cmds;
 }
@@ -275,7 +284,7 @@ QList<QByteArray> UlcInterface::slaveTableCommands(const LinDb &ldb, PublishedSl
                 QByteArray cmd;
                 if (publisherPass)
                 {
-                    const QByteArray payload = defaultPayload(le.frameId, le.dlc);
+                    const QByteArray payload = defaultPayload(ldb, le.frameId, le.dlc);
                     cmd = ulc::encodeFrame(le.frameId,
                                            reinterpret_cast<const uint8_t *>(payload.constData()),
                                            le.dlc);

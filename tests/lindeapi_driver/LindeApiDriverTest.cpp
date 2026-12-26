@@ -177,6 +177,7 @@ private slots:
     void readsDeviceConfig();
     void configuresBusOnOpen();
     void uploadsMasterSchedule();
+    void uploadsInitValuesAndLongDelays();
     void uploadsSlaveTable();
     void listenOnlyStartsWithoutSchedule();
     void advertisesMonitorFromFeatures();
@@ -295,6 +296,32 @@ void LindeApiDriverTest::uploadsMasterSchedule()
     QCOMPARE(int(c.mode->mode), int(LIN_USB_MODE_START));
     QCOMPARE(int(c.mode->table_id), 0);
     QCOMPARE(int(c.mode->entry_count), 3);
+}
+
+// Without frame defaults the LDF's init values go out, unused bits as 1. A
+// delay above 255 ms and the time of a diagnostic slot reach the device.
+void LindeApiDriverTest::uploadsInitValuesAndLongDelays()
+{
+    QByteArray ldf(k_ldf);
+    ldf.replace("Cmd:      16, 0,", "Cmd:      10, 0x14B,");
+    ldf.replace("SeatStatus delay 20 ms;", "SeatStatus delay 300 ms; MasterReq delay 25 ms;");
+    const QString path = _dir.filePath("init.ldf");
+    QFile f(path);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write(ldf);
+    f.close();
+
+    Rig rig;
+    rig.ch().applyConfig(linSettings(LinNodeMode::Master, path));
+    rig.ch().open();
+    QVERIFY(rig.ch().isOpen());
+
+    const auto c = rig.dev.channel(0);
+    const auto &t0 = c.schedule[0];
+    QVERIFY(t0[0] && t0[1] && t0[2] && !t0[3]);
+    QCOMPARE(int(t0[0]->data[0]), 0x4B);
+    QCOMPARE(int(t0[0]->data[1]), 0xFD);
+    QCOMPARE(int(t0[1]->period_ms), 325);
 }
 
 // The slave answers its own frames and observes every other one: all frames
@@ -579,8 +606,11 @@ void LindeApiDriverTest::switchesScheduleTable()
     rig.ch().applyConfig(linSettings(LinNodeMode::Master, _ldfPath));
     rig.ch().open();
 
+    const auto before = rig.dev.channel(0).modes;
     rig.ch().setLinScheduleTable(1);
     auto c = rig.dev.channel(0);
+    // START alone: a STOP would cut the frame that is on the bus
+    QCOMPARE(c.modes.size(), before.size() + 1);
     QCOMPARE(int(c.mode->mode), int(LIN_USB_MODE_START));
     QCOMPARE(int(c.mode->table_id), 1);
     QCOMPARE(int(c.mode->entry_count), 1);

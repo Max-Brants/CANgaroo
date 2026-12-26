@@ -19,6 +19,8 @@
 
 #include "LinFrameDefaultsDialog.h"
 
+#include <span>
+
 #include "db/model/LinDb.h"
 #include "db/model/LinFrame.h"
 #include "db/model/LinSignal.h"
@@ -158,7 +160,7 @@ void LinFrameDefaultsDialog::loadFrame(int comboIdx)
 
     // Ensure a default data entry exists for this frame
     if (!_defaults.contains(frameId) || _defaults.value(frameId).size() != dlc)
-        _defaults.insert(frameId, QByteArray(dlc, '\x00'));
+        _defaults.insert(frameId, frame->initialData());
 
     // Show only the byte editors that fit this frame's DLC
     for (int i = 0; i < 8; ++i)
@@ -290,7 +292,8 @@ void LinFrameDefaultsDialog::onSignalRawChanged(int signalRow, LinSignal *sig, u
     const uint8_t frameId = _frames.at(idx)->id();
     QByteArray &data = _defaults[frameId];
 
-    writeRawValue(data, sig, raw);
+    sig->insertRawValue(std::span<uint8_t>(reinterpret_cast<uint8_t *>(data.data()),
+                                           static_cast<size_t>(data.size())), raw);
 
     if (auto *item = _signalTable->item(signalRow, 2))
         item->setText(QString::number(sig->convertToPhysical(raw), 'f', 3));
@@ -306,35 +309,11 @@ void LinFrameDefaultsDialog::resetToInitValues()
     if (idx < 0 || idx >= _frames.size())
         return;
 
-    LinFrame *frame = _frames.at(idx);
-    const uint8_t frameId = frame->id();
-    QByteArray &data = _defaults[frameId];
-    data.fill('\x00', frame->length());
-
-    for (LinSignal *sig : std::as_const(frame->signalList()))
-        writeRawValue(data, sig, sig->initValue());
+    const LinFrame *frame = _frames.at(idx);
+    _defaults[frame->id()] = frame->initialData();
 
     _updating = true;
     updateBytesFromData();
     updateSignalsFromData();
     _updating = false;
-}
-
-void LinFrameDefaultsDialog::writeRawValue(QByteArray &data, const LinSignal *sig, uint64_t raw)
-{
-    for (int i = 0; i < sig->bitLength(); ++i)
-    {
-        const uint32_t bitPos  = static_cast<uint32_t>(sig->bitOffset()) + static_cast<uint32_t>(i);
-        const uint8_t  byteIdx = static_cast<uint8_t>(bitPos / 8u);
-        const uint8_t  bitIdx  = static_cast<uint8_t>(bitPos % 8u);
-        if (byteIdx < static_cast<uint8_t>(data.size()))
-        {
-            uint8_t byte = static_cast<uint8_t>(data[byteIdx]);
-            if ((raw >> i) & 1u)
-                byte |= static_cast<uint8_t>(1u << bitIdx);
-            else
-                byte &= static_cast<uint8_t>(~(1u << bitIdx));
-            data[byteIdx] = static_cast<char>(byte);
-        }
-    }
 }

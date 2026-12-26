@@ -19,6 +19,9 @@
 */
 #include "GrIPInterface.h"
 
+#include <algorithm>
+
+
 #include <QDateTime>
 #include <QDebug>
 #include <QString>
@@ -448,15 +451,19 @@ void GrIPInterface::open()
                             msg.setLength(entry.dlc);
                             msg.setRX(isRX);
 
-                            const auto &defaults = _settings.linFrameDefaults();
-                            if (auto it = defaults.find(static_cast<uint8_t>(entry.frameId)); it != defaults.end())
+                            if (isRX) // frames this node publishes, see above
                             {
-                                const QByteArray &payload = it.value();
+                                const QByteArray payload = ldb.startPayload(entry.frameId, _settings.linFrameDefaults());
                                 for (int i = 0; i < payload.size() && i < entry.dlc; ++i)
                                     msg.setDataAt(static_cast<uint8_t>(i), static_cast<uint8_t>(payload[i]));
                             }
 
-                            m_GrIPHandler->LinAddFrame(_channel_idx, msg, entry.delayMs, entry.isSporadic);
+                            // One byte on the wire
+                            if (entry.delayMs > 255u)
+                                log_warning(QString("GrIP: schedule table %1: delay of %2 ms shortened to the device's 255 ms.")
+                                            .arg(tableIndex).arg(entry.delayMs));
+                            const auto delayMs = static_cast<uint8_t>(std::min<unsigned>(entry.delayMs, 255u));
+                            m_GrIPHandler->LinAddFrame(_channel_idx, msg, delayMs, entry.isSporadic);
                         }
                     }
 

@@ -20,6 +20,7 @@ $B candle-leave 206E38A5505650082   # leave channel 0 running at 250 kbit/s
 $B linusb-probe    # control requests + set data, real vs. FakeLinUsbDevice (CANILFD config)
 $B linusb-engine   # a 2-slot master schedule on the real adapter, frames as reported
 $B linusb-driver   # LindeApiInterface on the real adapter: open, run, set data, close
+$B linusb-schedule # slot times above 255 ms, init values, 300 table switches on the running master
 ```
 
 `probe` sends the same command scripts to both and prints every reply byte.
@@ -124,6 +125,13 @@ started. With the fixed firmware `linusb-probe` checks this (sleep / wakeup on
 a stopped channel: no events, no stale go-to-sleep at the next START, nothing
 sent after STOP): 0 differences in 12 runs; before, the spontaneous wakeup
 showed up in about 3 of 5.
+
+Found with `linusb-schedule` and fixed in the same firmware: a slot longer than
+131 ms was cut to the range of the hardware timer (325 ms ran as 137 ms), and
+MODE START on a running master restarted it, cutting the frame on the bus. Now
+long slots are waited for in several timer runs, and START queues the table for
+the next slot (LIN 2.2A 2.4.3), so the driver no longer sends STOP first. Older
+firmware still switches with START alone, by restarting.
 
 Not covered: a real slave on the bus (responses, checksum errors), slave and
 listen-only mode, baud rates other than 19200.

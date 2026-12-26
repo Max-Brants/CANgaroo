@@ -606,7 +606,9 @@ __attribute__((weak)) void lin_engine_configure(uint8_t ch,
  * Start or stop channel `ch` and select its bus role (BREQ_MODE).
  *   - mode->mode  == LIN_USB_MODE_START      : bring the UART/LIN up and start
  *                    schedule table mode->table_id with mode->entry_count valid
- *                    entries (timing from lin_engine_configure).
+ *                    entries (timing from lin_engine_configure).  On a running
+ *                    master: finish the current slot, then switch to that table
+ *                    (LIN 2.2A 2.4.3).  The host sends no STOP before it.
  *   - mode->mode  == LIN_USB_MODE_STOP       : stop channel and schedule.
  *   - mode->mode  == LIN_USB_MODE_PAUSE: pause schedule at current slot.
  *   Master/slave role is taken from the bus config

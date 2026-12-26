@@ -20,6 +20,8 @@
 #include "LinFrame.h"
 #include "LinSignal.h"
 
+#include <span>
+
 LinFrame::LinFrame(LinDb *parent)
     : _parent(parent)
 {
@@ -60,4 +62,14 @@ LinSignal *LinFrame::findSignal(const QString &name) const
 const LinSignalList &LinFrame::signalList() const
 {
     return _signals;
+}
+
+QByteArray LinFrame::initialData() const
+{
+    QByteArray data(_length, '\xFF');
+    const std::span<uint8_t> bytes(reinterpret_cast<uint8_t *>(data.data()),
+                                   static_cast<size_t>(data.size()));
+    for (const LinSignal *signal : _signals)
+        signal->insertRawValue(bytes, signal->initValue());
+    return data;
 }

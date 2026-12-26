@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include <QByteArray>
 #include <QString>
 #include <QList>
 #include <QMap>
@@ -43,7 +44,9 @@ struct LinScheduleEntry
     QString frameName;
     QString publisherName;
     uint8_t dlc              {0};
-    uint8_t delayMs          {0};
+    // Time until the next entry. Includes the slots after this one that have no
+    // entry of their own (MasterReq, SlaveResp, node configuration).
+    uint16_t delayMs         {0};
     bool    isMasterPublisher {false};
     bool    isSporadic        {false};
 };
@@ -83,6 +86,10 @@ public:
     LinFrame           *frameById(uint8_t id) const;
     LinFrame           *frameByName(const QString &name) const;
     const LinFrameMap  &frames() const;
+
+    // Payload a node starts sending frame `id` with: the user's frame default
+    // if there is one, otherwise (or for the bytes it lacks) the init values.
+    [[nodiscard]] QByteArray startPayload(uint8_t id, const QMap<uint8_t, QByteArray> &frameDefaults) const;
 
     // Load from an LDF file. Returns false and sets lastError() on failure.
     bool    loadFile(const QString &path);

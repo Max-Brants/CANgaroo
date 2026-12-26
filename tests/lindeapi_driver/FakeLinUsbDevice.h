@@ -104,6 +104,7 @@ public:
     {
         std::optional<lin_usb_bus_config_t> config;       // lin_engine_configure
         std::optional<lin_usb_mode_t> mode;               // lin_engine_set_mode, last call
+        std::vector<uint8_t> modes;                       // lin_engine_set_mode, mode of every call
         std::optional<lin_usb_schedule_entry_t> schedule[k_maxTables][k_entries];
         std::vector<lin_usb_schedule_entry_t> frameUpdates;  // lin_engine_update_frame
         std::vector<lin_usb_host_frame_t> setData;        // lin_engine_set_data

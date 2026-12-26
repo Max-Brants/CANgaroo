@@ -23,6 +23,9 @@
 
 #include <QFileInfo>
 
+#include <algorithm>
+#include <cmath>
+#include <optional>
 #include <type_traits>
 #include <unordered_map>
 
@@ -101,6 +104,18 @@ const LinFrameMap &LinDb::frames() const
     return _frames;
 }
 
+QByteArray LinDb::startPayload(uint8_t id, const QMap<uint8_t, QByteArray> &frameDefaults) const
+{
+    const QByteArray configured = frameDefaults.value(id);
+    const LinFrame *frame = frameById(id);
+    if (!frame)
+        return configured;
+
+    QByteArray data = frame->initialData();
+    std::copy_n(configured.cbegin(), std::min(data.size(), configured.size()), data.begin());
+    return data;
+}
+
 bool LinDb::loadFile(const QString &path)
 {
     auto result = ldf::parse_file(path.toStdString());
@@ -158,65 +173,84 @@ bool LinDb::loadFile(const QString &path)
         for (const auto &sf : ldf.sporadic_frames)
             sporadicByName.emplace(sf.name, &sf);
 
-        // Helper: fill resolved fields of a LinScheduleEntry from a raw ldf::Frame.
-        const auto resolveFrame = [&](LinScheduleEntry &entry, const ldf::Frame &ldfFrame)
+        // Builds the entry for an unconditional or event-triggered frame;
+        // nullopt if the LDF defines no such frame.
+        const auto resolveFrame = [&ldf](const std::string &name) -> std::optional<LinScheduleEntry>
         {
-            entry.frameId           = ldfFrame.id;
-            entry.dlc               = ldfFrame.length;
-            entry.publisherName     = QString::fromStdString(ldfFrame.publisher);
-            entry.isMasterPublisher = (ldfFrame.publisher == ldf.nodes.master);
+            LinScheduleEntry entry;
+            entry.frameName = QString::fromStdString(name);
+
+            if (const ldf::Frame *frame = ldf.find_frame(name))
+            {
+                entry.frameId           = frame->id;
+                entry.dlc               = frame->length;
+                entry.publisherName     = QString::fromStdString(frame->publisher);
+                entry.isMasterPublisher = (frame->publisher == ldf.nodes.master);
+                return entry;
+            }
+
+            for (const auto &eventFrame : ldf.event_triggered_frames)
+            {
+                if (eventFrame.name != name)
+                    continue;
+                // Any of several slaves may answer, so there is no publisher.
+                // The associated frames all have the same length.
+                entry.frameId = eventFrame.frame_id;
+                for (const auto &associated : eventFrame.frames)
+                {
+                    if (const ldf::Frame *frame = ldf.find_frame(associated))
+                        entry.dlc = std::max(entry.dlc, frame->length);
+                }
+                return entry;
+            }
+            return std::nullopt;
         };
 
         QVector<LinScheduleEntry> entries;
+        QVector<double> delaysMs;       // per entry, rounded once complete
+        double leadingMs = 0.0;         // skipped slots before the first entry
+
         for (const auto &e : tbl.entries)
         {
-            if (!std::holds_alternative<ldf::UnconditionalCmd>(e.command))
-                continue;
+            const double delayMs = e.delay_s * 1000.0;
+            const auto   before  = entries.size();
 
-            const auto &cmd = std::get<ldf::UnconditionalCmd>(e.command);
-            const uint8_t delayMs = static_cast<uint8_t>(qBound(0.0, e.delay_s * 1000.0, 255.0));
-
-            // Check if this name refers to a sporadic frame group.
-            if (auto it = sporadicByName.find(cmd.frame_name); it != sporadicByName.end())
+            if (const auto *cmd = std::get_if<ldf::UnconditionalCmd>(&e.command))
             {
-                // Expand: one LinScheduleEntry per underlying unconditional frame.
-                for (const auto &underlyingName : it->second->frames)
+                if (auto it = sporadicByName.find(cmd->frame_name); it != sporadicByName.end())
                 {
-                    LinScheduleEntry entry;
-                    entry.frameName  = QString::fromStdString(underlyingName);
-                    entry.delayMs    = delayMs;
-                    entry.isSporadic = true;
-
-                    for (const auto &ldfFrame : ldf.frames)
+                    // Expand: one LinScheduleEntry per underlying unconditional frame.
+                    for (const auto &underlyingName : it->second->frames)
                     {
-                        if (ldfFrame.name == underlyingName)
+                        if (auto entry = resolveFrame(underlyingName))
                         {
-                            resolveFrame(entry, ldfFrame);
-                            break;
+                            entry->isSporadic = true;
+                            entries.append(*entry);
+                            delaysMs.append(delayMs);
                         }
                     }
-
-                    entries.append(entry);
                 }
-                continue;
-            }
-
-            // Unconditional frame — resolve directly.
-            LinScheduleEntry entry;
-            entry.frameName = QString::fromStdString(cmd.frame_name);
-            entry.delayMs   = delayMs;
-
-            for (const auto &ldfFrame : ldf.frames)
-            {
-                if (ldfFrame.name == cmd.frame_name)
+                else if (auto entry = resolveFrame(cmd->frame_name))
                 {
-                    resolveFrame(entry, ldfFrame);
-                    break;
+                    entries.append(*entry);
+                    delaysMs.append(delayMs);
                 }
             }
 
-            entries.append(entry);
+            // A slot without a frame to schedule (MasterReq, SlaveResp, node
+            // configuration, unknown name) still takes its time on the bus: the
+            // entry before it waits that much longer, so the cycle keeps the
+            // length it has in the LDF.
+            if (entries.size() == before)
+                (delaysMs.isEmpty() ? leadingMs : delaysMs.last()) += delayMs;
         }
+
+        // The table repeats, so what comes before the first entry follows the last.
+        if (!delaysMs.isEmpty())
+            delaysMs.last() += leadingMs;
+        for (qsizetype i = 0; i < entries.size(); ++i)
+            entries[i].delayMs = static_cast<uint16_t>(std::clamp(std::round(delaysMs[i]), 0.0, 65535.0));
+
         _scheduleTables.append(entries);
     }
 
@@ -264,7 +298,12 @@ bool LinDb::loadFile(const QString &path)
                 signal->setName(QString::fromStdString(def->name));
                 signal->setBitLength(static_cast<uint8_t>(def->bit_length));
                 signal->setPublisher(QString::fromStdString(def->publisher));
-                signal->setInitValue(def->init_value);
+
+                // Byte arrays go out first byte first, i.e. it is the lowest one.
+                uint64_t init = def->init_value;
+                for (size_t i = 0; i < def->init_array.size() && i < 8u; ++i)
+                    init |= uint64_t{def->init_array[i]} << (8u * i);
+                signal->setInitValue(init);
             }
             else
             {

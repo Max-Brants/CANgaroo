@@ -20,6 +20,7 @@
 #pragma once
 
 #include <cstdint>
+#include <QByteArray>
 #include <QString>
 #include <QList>
 
@@ -49,6 +50,10 @@ public:
     void addSignal(LinSignal *signal);
     LinSignal *findSignal(const QString &name) const;
     const LinSignalList &signalList() const;
+
+    // Payload with every signal at its LDF init value. Bits that belong to no
+    // signal are recessive (1), as LIN 2.x section 2.3.3 asks for.
+    [[nodiscard]] QByteArray initialData() const;
 
 private:
     LinDb        *_parent;

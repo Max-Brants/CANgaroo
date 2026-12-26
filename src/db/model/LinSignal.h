@@ -68,6 +68,8 @@ public:
 
     // Extract the raw bit field from a LIN frame payload (little-endian).
     uint64_t extractRawValue(std::span<const uint8_t> data) const;
+    // Write the raw bit field into a payload; the other bits stay untouched.
+    void     insertRawValue(std::span<uint8_t> data, uint64_t rawValue) const;
     double   convertToPhysical(uint64_t rawValue) const;
     double   extractPhysicalValue(std::span<const uint8_t> data) const;
 

@@ -195,6 +195,7 @@ bool FakeLinUsbDevice::controlSetup(bool in, uint8_t bRequest, uint16_t wValue, 
         if (buf.mode.mode == LIN_USB_MODE_START && buf.mode.table_id >= _config.tables)
             return false;
         _channels[ch].mode = buf.mode;
+        _channels[ch].modes.push_back(buf.mode.mode);
         if (buf.mode.mode == LIN_USB_MODE_START)
             _channels[ch].busState = LIN_USB_BUS_STATE_OK;
         else if (buf.mode.mode == LIN_USB_MODE_STOP)

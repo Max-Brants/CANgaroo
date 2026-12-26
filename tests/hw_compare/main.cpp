@@ -26,7 +26,7 @@
 //   slcan_hw_compare bus    <port> <socketcan if> [canable2|elmue]   (500k / 2M)
 //   slcan_hw_compare candle-probe <usb serial>          (gs_usb, vs. fake Elmue G431)
 //   slcan_hw_compare candle-bus   <usb serial> <socketcan if>
-//   slcan_hw_compare linusb-probe | linusb-engine | linusb-driver  (lin_usb, LindeAPI)
+//   slcan_hw_compare linusb-probe | linusb-engine | linusb-driver | linusb-schedule  (lin_usb, LindeAPI)
 //
 // "probe" sends a fixed list of command scripts and prints every reply byte;
 // run it once against the device and once against the fake and diff the two.

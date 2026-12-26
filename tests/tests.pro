@@ -16,6 +16,7 @@ SUBDIRS += \
     decoders \
     autosar_e2e \
     ldf_parser \
+    lin_db \
     slcan_codec \
     ulc_codec \
     ulc_driver \

@@ -55,8 +55,6 @@ private:
     void onSignalRawChanged(int signalRow, LinSignal *sig, uint64_t raw);
     void resetToInitValues();
 
-    static void writeRawValue(QByteArray &data, const LinSignal *sig, uint64_t raw);
-
     LinDb                     *_db;
     QString                    _nodeName;
     QMap<uint8_t, QByteArray> &_defaults;

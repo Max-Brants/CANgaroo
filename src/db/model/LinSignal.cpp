@@ -79,6 +79,20 @@ uint64_t LinSignal::extractRawValue(std::span<const uint8_t> data) const
     return raw;
 }
 
+void LinSignal::insertRawValue(std::span<uint8_t> data, uint64_t rawValue) const
+{
+    for (uint32_t i = 0; i < _bitLength; ++i)
+    {
+        const uint32_t bitPos  = _bitOffset + i;
+        const uint32_t byteIdx = bitPos / 8u;
+        if (byteIdx >= data.size())
+            break;
+        const auto mask = static_cast<uint8_t>(1u << (bitPos % 8u));
+        const bool set  = i < 64u && ((rawValue >> i) & 1u);
+        data[byteIdx] = static_cast<uint8_t>(set ? (data[byteIdx] | mask) : (data[byteIdx] & ~mask));
+    }
+}
+
 double LinSignal::convertToPhysical(uint64_t rawValue) const
 {
     return static_cast<double>(rawValue) * _factor + _offset;
