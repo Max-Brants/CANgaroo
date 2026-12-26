@@ -33,6 +33,11 @@ typedef enum
 /* Bus config flags (lin_usb_bus_config_t.flags) */
 #define LIN_USB_FLAG_MASTER       0x01u  /* act as LIN master (sends break+sync)   */
 #define LIN_USB_FLAG_LISTEN_ONLY  0x02u  /* monitor: never transmit, report all    */
+/* Slave only: ignore frames whose ID is not in the table. Without it they are
+ * read and reported. ID 0x3C is always received (go-to-sleep, node configuration).
+ * Valid only if the device has LIN_USB_FEATURE_FRAME_DIRECTIONS; without that
+ * feature, what a slave does with unknown IDs depends on the firmware. */
+#define LIN_USB_FLAG_IGNORE_UNKNOWN_FRAMES  0x04u
 
 /* -------------------------------------------------------------------------
  * Device feature flags (lin_usb_device_config_t.features)
@@ -42,6 +47,19 @@ typedef enum
 #define LIN_USB_FEATURE_CUSTOM_BAUDRATE 0x0004u  /* arbitrary baud rates accepted     */
 #define LIN_USB_FEATURE_BUS_STATE       0x0008u  /* BREQ_BUS_STATE is supported       */
 #define LIN_USB_FEATURE_LISTEN_ONLY     0x0010u  /* LIN_USB_FLAG_LISTEN_ONLY honoured */
+/* Directions 2 and 3 and LIN_USB_FLAG_IGNORE_UNKNOWN_FRAMES are supported.
+ * Firmware without it takes directions 2 and 3 for a plain subscriber. */
+#define LIN_USB_FEATURE_FRAME_DIRECTIONS 0x0020u
+
+/* -------------------------------------------------------------------------
+ * Schedule entry direction (lin_usb_schedule_entry_t.direction)
+ * 2 and 3 only if the device has LIN_USB_FEATURE_FRAME_DIRECTIONS
+ * ------------------------------------------------------------------------- */
+#define LIN_USB_DIRECTION_PUBLISHER              0u  /* this node sends data[]                   */
+#define LIN_USB_DIRECTION_SUBSCRIBER             1u  /* another node responds with dlc bytes     */
+#define LIN_USB_DIRECTION_DISABLED               2u  /* master: empty slot, only its time passes;
+                                                      * slave: the ID is ignored                 */
+#define LIN_USB_DIRECTION_SUBSCRIBER_AUTO_LENGTH 3u  /* another node responds, length unknown: 1..8 bytes */
 
 /* -------------------------------------------------------------------------
  * Bulk frame flags (lin_usb_host_frame_t.flags)
@@ -158,7 +176,7 @@ typedef struct TU_ATTR_PACKED
 typedef struct TU_ATTR_PACKED
 {
     uint8_t  lin_id;       /* Protected LIN ID                              */
-    uint8_t  direction;    /* 0 = publisher (TX), 1 = subscriber (RX resp.) */
+    uint8_t  direction;    /* LIN_USB_DIRECTION_*                           */
     uint8_t  dlc;          /* Data length: 1-8                              */
     uint8_t  flags;        /* LIN_USB_FRAME_FLAG_*                          */
     uint16_t period_ms;    /* Slot period in milliseconds                   */

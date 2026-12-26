@@ -200,7 +200,7 @@ and afterwards only updates publisher payloads and receives results.
 | bRequest | Name | Dir | `wValue` | Payload | Notes |
 |---------:|------|-----|----------|---------|-------|
 | 0 | `HOST_FORMAT`   | OUT | channel (ignored) | `lin_usb_host_config_t` (4 B) | value ignored |
-| 1 | `BAUDRATE`      | OUT | channel | `lin_usb_bus_config_t` (20 B) | baud, LIN version, break length, timebase, NAD, diag timings, `flags` (bit 0 = master, bit 1 = listen-only) |
+| 1 | `BAUDRATE`      | OUT | channel | `lin_usb_bus_config_t` (20 B) | baud, LIN version, break length, timebase, NAD, diag timings, `flags` (bit 0 = master, bit 1 = listen-only, bit 2 = slave ignores unknown IDs) |
 | 2 | `MODE`          | OUT | channel | `lin_usb_mode_t` (4 B) | `mode` 0 stop / 1 start / 2 pause; on start `table_id` + `entry_count`. Start on a running master switches to that table at the next slot, without a stop before it |
 | 3 | `DEVICE_CONFIG` | IN  | –       | `lin_usb_device_config_t` (16 B) | tables per channel, slots per table (`schedule_entries`), baud bitmask, `icount` = channels − 1, `sw_version` (`major << 16 \| minor << 8 \| patch`), `hw_version` (plain number), `LIN_USB_FEATURE_*` |
 | 4 | `TIMESTAMP`     | IN  | –       | `uint32_t` | ms tick |
@@ -220,11 +220,21 @@ fallback for firmware that reports `schedule_entries = 0`.
 
 Feature bits (`lin_usb_device_config_t.features`): `SCHEDULING 0x0001`,
 `TIMESTAMP 0x0002`, `CUSTOM_BAUDRATE 0x0004`, `BUS_STATE 0x0008`,
-`LISTEN_ONLY 0x0010`. A host that wants monitor mode must check `LISTEN_ONLY`
+`LISTEN_ONLY 0x0010`, `FRAME_DIRECTIONS 0x0020`. A host that wants monitor mode must check `LISTEN_ONLY`
 before setting the bus-config flag — older firmware treats it as a plain slave.
 
+`FRAME_DIRECTIONS` covers schedule directions 2 and 3 and the bus-config flag
+`IGNORE_UNKNOWN_FRAMES` (bit 2). Without the feature bit a host must not use them:
+older firmware takes both directions for a plain subscriber. With it, a slave reads
+and reports frames whose ID is not in its table, unless the flag is set; ID `0x3C` is
+received either way (go-to-sleep, node configuration). Without it, what a slave does
+with unknown IDs depends on the firmware. Cangaroo and the reference firmware define
+these values but do not use them yet.
+
 Schedule entry (`lin_usb_schedule_entry_t`): `lin_id`, `direction` (0 = this node
-publishes, 1 = subscribes), `dlc`, `flags` (`LIN_USB_FRAME_FLAG_*`, e.g. sporadic),
+publishes, 1 = subscribes, 2 = disabled: an empty slot for a master, an ignored ID for
+a slave, 3 = subscribes with unknown length, 1–8 bytes), `dlc` (1–8 for every
+direction), `flags` (`LIN_USB_FRAME_FLAG_*`, e.g. sporadic),
 `period_ms`, `table_id`, `data[8]` (default payload for published frames).
 
 ### Bulk frame: `lin_usb_host_frame_t` (20 bytes, both directions)

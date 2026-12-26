@@ -251,7 +251,7 @@ void LindeApiInterface::open()
 
                     // Direction: 0 = device is publisher (TX), 1 = subscriber (RX).
                     // In master mode, master publishes when isMasterPublisher is set.
-                    se.direction = le.isMasterPublisher ? 0u : 1u;
+                    se.direction = le.isMasterPublisher ? LIN_USB_DIRECTION_PUBLISHER : LIN_USB_DIRECTION_SUBSCRIBER;
 
                     if (le.isMasterPublisher)
                     {
@@ -340,7 +340,7 @@ void LindeApiInterface::open()
                             se.table_id  = SLAVE_TABLE;
                             // 0 = device is publisher (this slave answers the header),
                             // 1 = subscriber (another node answers; read and report it)
-                            se.direction = publisherPass ? 0u : 1u;
+                            se.direction = publisherPass ? LIN_USB_DIRECTION_PUBLISHER : LIN_USB_DIRECTION_SUBSCRIBER;
 
                             if (publisherPass)
                             {
